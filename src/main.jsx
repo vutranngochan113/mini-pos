@@ -30,7 +30,32 @@ function App(){
  async function finishOrder(code,method){setBusy(true);const items=cartItems.map(x=>({sku:x.product.sku,quantity:x.qty}));const{error}=await supabase.rpc('create_pos_order',{p_order_code:code,p_seller_name:seller,p_payment_method:method,p_items:items});setBusy(false);if(error){notify('Không thể tạo đơn: '+error.message);return}setCart({});setModal(null);await loadAll(!session);notify('Đã hoàn tất đơn '+code)}
  async function saveProduct(e){e.preventDefault();const payload={sku:form.sku.trim(),name:form.name.trim(),variant:form.variant,price:Number(form.price),stock:Number(form.stock)};let r=editing?await supabase.from('products').update(payload).eq('sku',form.sku):await supabase.from('products').insert(payload);if(r.error){notify(r.error.message);return}setModal(null);await loadAll();notify('Đã lưu sản phẩm')}
  async function removeProduct(p){if(!confirm(`Xóa sản phẩm ${p.sku} – ${p.name}?`))return;const{error}=await supabase.from('products').delete().eq('sku',p.sku);if(error)notify(error.message);else{await loadAll();notify('Đã xóa sản phẩm')}}
- async function importFile(file){const data=await file.arrayBuffer(),wb=XLSX.read(data),rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{defval:''});let ok=0;for(const r of rows){const norm={};Object.entries(r).forEach(([k,v])=>norm[k.toLowerCase().trim().replace(/\s+/g,'_')]=v);const sku=norm.sku||norm.ma_sku;const name=norm.ten_san_pham||norm.ten_sản_phẩm||norm.name||norm.product_name;if(!sku||!name)continue;const payload={sku:String(sku).trim(),name:String(name).trim(),variant:String(norm.size_phan_loai||norm.size||norm.variant||''),price:Number(norm.gia_ban||norm.price||0),stock:Number(norm.ton_kho||norm.stock||0)};const{error}=await supabase.from('products').upsert(payload,{onConflict:'sku'});if(!error)ok++}await loadAll();notify(`Đã nhập/cập nhật ${ok} sản phẩm`)}
+ async function importFile(file){
+  try{
+    const data=await file.arrayBuffer();
+    const wb=XLSX.read(data,{type:'array',cellDates:false});
+    const sheet=wb.Sheets[wb.SheetNames[0]];
+    const rows=XLSX.utils.sheet_to_json(sheet,{defval:'',raw:false});
+    if(!rows.length){notify('File không có dữ liệu hoặc thiếu dòng tiêu đề.');return}
+    const normalizeKey=k=>String(k).trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/đ/g,'d').replace(/Đ/g,'d').replace(/[^a-z0-9]+/g,'_').replace(/^_+|_+$/g,'');
+    const asNumber=v=>{if(typeof v==='number')return v;const t=String(v??'').trim().replace(/\s/g,'').replace(/\.(?=\d{3}(?:\D|$))/g,'').replace(',','.');const n=Number(t);return Number.isFinite(n)?n:NaN};
+    let ok=0,skipped=0,failed=[];
+    for(let i=0;i<rows.length;i++){
+      const norm={};Object.entries(rows[i]).forEach(([k,v])=>norm[normalizeKey(k)]=v);
+      const sku=norm.sku||norm.ma_sku||norm.ma_san_pham;
+      const name=norm.ten_san_pham||norm.name||norm.product_name;
+      if(!String(sku??'').trim()||!String(name??'').trim()){skipped++;continue}
+      const price=asNumber(norm.gia_ban??norm.price??0),stock=asNumber(norm.ton_kho??norm.stock??0);
+      if(!Number.isFinite(price)||!Number.isFinite(stock)||price<0||stock<0){failed.push(`Dòng ${i+2}: giá hoặc tồn kho không hợp lệ`);continue}
+      const payload={sku:String(sku).trim(),name:String(name).trim(),variant:String(norm.size_phan_loai??norm.size??norm.variant??''),price,stock};
+      const{error}=await supabase.from('products').upsert(payload,{onConflict:'sku'});
+      if(error)failed.push(`Dòng ${i+2} (${payload.sku}): ${error.message}`);else ok++;
+    }
+    await loadAll();
+    const details=failed.length?`; lỗi ${failed.length} dòng: ${failed.slice(0,2).join(' | ')}`:'';
+    notify(`Đã nhập/cập nhật ${ok} sản phẩm; bỏ qua ${skipped} dòng${details}`);
+  }catch(err){notify('Không đọc được file: '+(err?.message||String(err)))}
+}
  function exportCsv(){const rows=[['SKU','Tên sản phẩm','Size/Phân loại','Giá bán','Tồn kho'],...products.map(p=>[p.sku,p.name,p.variant,p.price,p.stock])];const csv='\ufeff'+rows.map(r=>r.map(v=>`"${String(v??'').replaceAll('"','""')}"`).join(',')).join('\n');const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));a.download='mini-pos-inventory.csv';a.click();URL.revokeObjectURL(a.href)}
  async function saveSettings(e){e.preventDefault();const{error}=await supabase.from('app_settings').update({low_stock_threshold:Number(settings.low_stock_threshold),momo_qr_url:settings.momo_qr_url||null,updated_at:new Date().toISOString()}).eq('id',1);if(error)notify(error.message);else notify('Đã lưu cài đặt')}
  async function createStaff(e){e.preventDefault();notify('Tạo tài khoản nhân viên qua Supabase Auth → Users → Add user; hồ sơ sẽ tự tạo. Sau đó đặt role trong mục quản lý tài khoản.');}
