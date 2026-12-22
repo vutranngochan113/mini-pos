@@ -23,13 +23,14 @@ create table if not exists public.products (
 create table if not exists public.orders (
   id uuid primary key default gen_random_uuid(),
   order_code text not null unique,
-  seller_id uuid not null references auth.users(id),
+  seller_id uuid references auth.users(id),
   seller_name text not null,
   total numeric(14,2) not null check (total >= 0),
   payment_method text not null check (payment_method in ('Tiền mặt','Chuyển khoản MoMo')),
   status text not null default 'Đã thanh toán',
   created_at timestamptz not null default now()
 );
+alter table public.orders alter column seller_id drop not null;
 create table if not exists public.order_items (
   id uuid primary key default gen_random_uuid(),
   order_id uuid not null references public.orders(id) on delete cascade,
@@ -85,6 +86,8 @@ using(public.is_admin()) with check(public.is_admin());
 
 drop policy if exists "active read products" on public.products;
 create policy "active read products" on public.products for select to authenticated using(public.is_active_user());
+drop policy if exists "public read products for POS" on public.products;
+create policy "public read products for POS" on public.products for select to anon using(true);
 drop policy if exists "admin insert products" on public.products;
 create policy "admin insert products" on public.products for insert to authenticated with check(public.is_admin());
 drop policy if exists "admin update products" on public.products;
@@ -98,6 +101,8 @@ drop policy if exists "active read order items" on public.order_items;
 create policy "active read order items" on public.order_items for select to authenticated using(public.is_active_user());
 drop policy if exists "active read settings" on public.app_settings;
 create policy "active read settings" on public.app_settings for select to authenticated using(public.is_active_user());
+drop policy if exists "public read settings for POS" on public.app_settings;
+create policy "public read settings for POS" on public.app_settings for select to anon using(true);
 drop policy if exists "admin update settings" on public.app_settings;
 create policy "admin update settings" on public.app_settings for update to authenticated using(public.is_admin()) with check(public.is_admin());
 
@@ -110,7 +115,7 @@ language plpgsql security definer set search_path=public
 as $$
 declare v_order_id uuid; v_total numeric(14,2):=0; v_item jsonb; v_product public.products%rowtype;
 begin
- if auth.uid() is null or not public.is_active_user() then raise exception 'Tài khoản không hoạt động'; end if;
+ if auth.uid() is not null and not public.is_active_user() then raise exception 'Tài khoản không hoạt động'; end if;
  if length(trim(p_seller_name))=0 then raise exception 'Thiếu tên nhân viên bán hàng'; end if;
  if p_payment_method not in ('Tiền mặt','Chuyển khoản MoMo') then raise exception 'Phương thức thanh toán không hợp lệ'; end if;
  if jsonb_typeof(p_items)<>'array' or jsonb_array_length(p_items)=0 then raise exception 'Đơn hàng chưa có sản phẩm'; end if;
@@ -134,9 +139,10 @@ begin
  return v_order_id;
 end; $$;
 revoke all on function public.create_pos_order(text,text,text,jsonb) from public;
-grant execute on function public.create_pos_order(text,text,text,jsonb) to authenticated;
+grant execute on function public.create_pos_order(text,text,text,jsonb) to authenticated, anon;
 
 grant select on public.profiles,public.products,public.orders,public.order_items,public.app_settings to authenticated;
+grant select on public.products, public.app_settings to anon;
 grant insert,update,delete on public.products to authenticated;
 grant update on public.profiles,public.app_settings to authenticated;
 

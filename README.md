@@ -67,3 +67,7 @@ npm run dev
 - QR MoMo dùng ảnh tĩnh được nhúng từ bản trước.
 - Import Excel cập nhật theo SKU (ghi đè giá/tồn kho); hãy kiểm tra file trước khi nhập.
 - Cần cấu hình email/SMTP nếu muốn quy trình xác minh email và reset mật khẩu hoàn chỉnh.
+
+
+## Nhân viên không cần đăng nhập
+Nhân viên mở website và chọn “Vào bán hàng – không cần đăng nhập”, sau đó nhập tên người bán. Vai trò anon chỉ được đọc danh mục sản phẩm/cài đặt tối thiểu và gọi RPC tạo đơn; không được sửa sản phẩm, đọc lịch sử đơn hoặc cấu hình. Ai có đường link đều có thể tạo đơn, vì vậy chỉ chia sẻ link nội bộ. Nếu đã chạy schema cũ, chạy lại toàn bộ `supabase/schema.sql` sau khi cập nhật.
