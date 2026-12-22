@@ -37,8 +37,8 @@ function App(){
     const sheet=wb.Sheets[wb.SheetNames[0]];
     const rows=XLSX.utils.sheet_to_json(sheet,{defval:'',raw:false});
     if(!rows.length){notify('File không có dữ liệu hoặc thiếu dòng tiêu đề.');return}
-    const normalizeKey=k=>String(k).trim().toLowerCase().normalize('NFD').replace(/[\\u0300-\\u036f]/g,'').replace(/đ/g,'d').replace(/Đ/g,'d').replace(/[^a-z0-9]+/g,'_').replace(/^_+|_+$/g,'');
-    const asNumber=v=>{if(typeof v==='number')return v;const t=String(v??'').trim().replace(/\\s/g,'').replace(/\\.(?=\\d{3}(?:\\D|$))/g,'').replace(',','.');const n=Number(t);return Number.isFinite(n)?n:NaN};
+    const normalizeKey=k=>String(k).trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/đ/g,'d').replace(/Đ/g,'d').replace(/[^a-z0-9]+/g,'_').replace(/^_+|_+$/g,'');
+    const asNumber=v=>{if(typeof v==='number')return v;const t=String(v??'').trim().replace(/\s/g,'').replace(/\.(?=\d{3}(?:\D|$))/g,'').replace(',','.');const n=Number(t);return Number.isFinite(n)?n:NaN};
     let ok=0,skipped=0,failed=[];
     for(let i=0;i<rows.length;i++){
       const norm={};Object.entries(rows[i]).forEach(([k,v])=>norm[normalizeKey(k)]=v);
