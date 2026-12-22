@@ -97,8 +97,12 @@ create policy "admin delete products" on public.products for delete to authentic
 
 drop policy if exists "active read orders" on public.orders;
 create policy "active read orders" on public.orders for select to authenticated using(public.is_active_user());
+drop policy if exists "public read orders for POS" on public.orders;
+create policy "public read orders for POS" on public.orders for select to anon using(true);
 drop policy if exists "active read order items" on public.order_items;
 create policy "active read order items" on public.order_items for select to authenticated using(public.is_active_user());
+drop policy if exists "public read order items for POS" on public.order_items;
+create policy "public read order items for POS" on public.order_items for select to anon using(true);
 drop policy if exists "active read settings" on public.app_settings;
 create policy "active read settings" on public.app_settings for select to authenticated using(public.is_active_user());
 drop policy if exists "public read settings for POS" on public.app_settings;
@@ -142,7 +146,7 @@ revoke all on function public.create_pos_order(text,text,text,jsonb) from public
 grant execute on function public.create_pos_order(text,text,text,jsonb) to authenticated, anon;
 
 grant select on public.profiles,public.products,public.orders,public.order_items,public.app_settings to authenticated;
-grant select on public.products, public.app_settings to anon;
+grant select on public.products, public.app_settings, public.orders, public.order_items to anon;
 grant insert,update,delete on public.products to authenticated;
 grant update on public.profiles,public.app_settings to authenticated;
 
