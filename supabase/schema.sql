@@ -58,6 +58,33 @@ returns boolean language sql stable security definer set search_path=public
 as $$ select exists(select 1 from public.profiles where id=auth.uid() and active=true and role='admin'); $$;
 
 -- Tự tạo hồ sơ staff khi tài khoản được tạo trong Supabase Auth.
+-- Admin xóa đơn hàng: hoàn lại tồn kho theo từng sản phẩm và xóa đơn + chi tiết trong một transaction.
+create or replace function public.admin_delete_pos_order(p_order_id uuid)
+returns void language plpgsql security definer set search_path=public
+as $$
+begin
+  if not public.is_admin() then
+    raise exception 'Bạn không có quyền xóa đơn hàng';
+  end if;
+  perform 1 from public.orders where id=p_order_id for update;
+  if not found then
+    raise exception 'Không tìm thấy đơn hàng';
+  end if;
+  update public.products p
+  set stock=p.stock+x.quantity
+  from (
+    select product_id, sum(quantity)::integer as quantity
+    from public.order_items
+    where order_id=p_order_id and product_id is not null
+    group by product_id
+  ) x
+  where p.id=x.product_id;
+  delete from public.orders where id=p_order_id;
+end;
+$$;
+revoke all on function public.admin_delete_pos_order(uuid) from public, anon;
+grant execute on function public.admin_delete_pos_order(uuid) to authenticated;
+
 create or replace function public.handle_new_user()
 returns trigger language plpgsql security definer set search_path=public
 as $$
