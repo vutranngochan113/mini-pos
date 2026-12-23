@@ -41,3 +41,7 @@
 .product-form label select,
 .product-form label .category-select,
 label:has(> select) select{margin-left:8px}
+
+.preorder-payment-dialog{max-width:440px}
+.preorder-payment-dialog .primary,.preorder-payment-dialog .momo,.preorder-payment-dialog .secondary{margin-top:10px}
+.preorder-payment-dialog .muted{color:#667085;font-size:14px}

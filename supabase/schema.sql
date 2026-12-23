@@ -282,3 +282,27 @@ end; $$;
 -- Nhân viên POS (không đăng nhập) và tài khoản nhân viên được phép hoàn thành đơn đặt trước.
 -- Hàm tự kiểm tra trạng thái đơn và tồn kho; không yêu cầu quyền admin.
 grant execute on function public.complete_preorder_order(uuid) to anon, authenticated;
+
+
+-- Hoàn thành đơn đặt trước COD sau khi nhân viên chọn hình thức thanh toán thực tế.
+create or replace function public.complete_preorder_order_with_payment(
+ p_order_id uuid, p_payment_method text
+) returns void
+language plpgsql security definer set search_path=public
+as $$
+declare v_order public.orders%rowtype;
+begin
+ if p_payment_method not in ('Tiền mặt','Chuyển khoản MoMo') then
+   raise exception 'Hình thức thanh toán không hợp lệ';
+ end if;
+ select * into v_order from public.orders where id=p_order_id for update;
+ if not found then raise exception 'Không tìm thấy đơn hàng'; end if;
+ if v_order.status<>'Chờ xử lý' then raise exception 'Đơn hàng không ở trạng thái Chờ xử lý'; end if;
+ if v_order.payment_method<>'Thanh toán khi nhận hàng' then
+   raise exception 'Đơn hàng không sử dụng hình thức thanh toán khi nhận hàng';
+ end if;
+ perform public.complete_preorder_order(p_order_id);
+ update public.orders set payment_method=p_payment_method where id=p_order_id;
+end; $$;
+revoke all on function public.complete_preorder_order_with_payment(uuid,text) from public;
+grant execute on function public.complete_preorder_order_with_payment(uuid,text) to anon, authenticated;
