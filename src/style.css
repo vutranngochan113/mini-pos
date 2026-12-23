@@ -31,3 +31,8 @@
 .preorder-cash{background:#2563eb!important;color:#fff!important}
 .preorder-transfer{background:#7c3aed!important;color:#fff!important}
 .preorder-cod{background:#16a34a!important;color:#fff!important}
+
+/* Separate the order completion and delete actions for clearer tapping. */
+.order-actions-cell{display:flex;flex-direction:column;align-items:flex-start;gap:9px;min-width:132px}
+.order-actions-cell button{margin:0;white-space:nowrap}
+@media(max-width:700px){.order-actions-cell{gap:10px;min-width:120px}}
