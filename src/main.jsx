@@ -1,8 +1,7 @@
 import React,{useEffect,useMemo,useState} from 'react';
 import{createRoot}from'react-dom/client';
-import{renderToStaticMarkup}from'react-dom/server';
 import{supabase,configured}from'./supabase';
-import{QRCodeSVG}from'qrcode.react';
+import{QRCodeSVG,QRCodeCanvas}from'qrcode.react';
 import{Html5Qrcode}from'html5-qrcode';
 import*as XLSX from'xlsx';
 import{ShoppingCart,Package,Boxes,ClipboardList,Settings,LogOut,Search,Plus,Minus,Trash2,QrCode,Upload,Download,Camera,RefreshCw,User,Shield,Menu,X}from'lucide-react';
@@ -14,11 +13,24 @@ function safeFileName(value){
  return String(value||'san-pham').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/đ/g,'d').replace(/Đ/g,'D').replace(/[^a-zA-Z0-9_-]+/g,'-').replace(/^-+|-+$/g,'').slice(0,90)||'san-pham';
 }
 async function qrPngBlob(value,size=640){
- const svg=renderToStaticMarkup(<QRCodeSVG value={String(value)} size={size} level="H" includeMargin={true}/>);
- const blob=new Blob([svg],{type:'image/svg+xml;charset=utf-8'});const url=URL.createObjectURL(blob);
- try{const img=new Image();await new Promise((resolve,reject)=>{img.onload=resolve;img.onerror=reject;img.src=url});
- const canvas=document.createElement('canvas');canvas.width=size;canvas.height=size;const ctx=canvas.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,size,size);ctx.drawImage(img,0,0,size,size);return await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));}
- finally{URL.revokeObjectURL(url)}
+ const mount=document.createElement('div');
+ mount.style.cssText='position:fixed;left:-10000px;top:0;width:1px;height:1px;overflow:hidden';
+ document.body.appendChild(mount);
+ const root=createRoot(mount);
+ try{
+  root.render(<QRCodeCanvas value={String(value)} size={size} level="H" includeMargin={true}/>);
+  await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+  const canvas=mount.querySelector('canvas');
+  if(!canvas) throw new Error('Không tạo được QR canvas.');
+  const blob=await new Promise((resolve,reject)=>{
+   try{canvas.toBlob(result=>result?resolve(result):reject(new Error('Trình duyệt không xuất được PNG.')),'image/png')}
+   catch(err){reject(new Error(err?.message||'Lỗi chuyển QR thành PNG.'))}
+  });
+  return blob;
+ }finally{
+  root.unmount();
+  mount.remove();
+ }
 }
 
 function crc32(bytes){let c=0xffffffff;for(const b of bytes){c^=b;for(let k=0;k<8;k++)c=(c>>>1)^((c&1)?0xedb88320:0)}return(c^0xffffffff)>>>0}
@@ -81,8 +93,8 @@ function App(){
 }
  function exportCsv(){const rows=[['SKU','Tên sản phẩm','Size/Phân loại','Giá bán','Tồn kho'],...products.map(p=>[p.sku,p.name,p.variant,p.price,p.stock])];const csv='\ufeff'+rows.map(r=>r.map(v=>`"${String(v??'').replaceAll('"','""')}"`).join(',')).join('\n');const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));a.download='mini-pos-inventory.csv';a.click();URL.revokeObjectURL(a.href)}
 
- async function saveProductQr(product){try{const blob=await qrPngBlob(product.sku,800);const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=`${safeFileName(product.name)}_${safeFileName(product.variant||'')}_${safeFileName(product.sku)}.png`;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);notify('Đã tải mã QR sản phẩm')}catch(e){notify('Không thể tạo ảnh QR: '+(e?.message||String(e)))}}
- async function exportAllProductQrs(){if(!products.length){notify('Chưa có sản phẩm để xuất QR');return}setBusy(true);try{const files=[];for(let i=0;i<products.length;i++){const p=products[i],blob=await qrPngBlob(p.sku,640);const filename=`Ma-QR-san-pham/${String(i+1).padStart(3,'0')}_${safeFileName(p.name)}_${safeFileName(p.variant||'')}_${safeFileName(p.sku)}.png`;files.push({name:filename,blob})}const content=await makeZip(files);const url=URL.createObjectURL(content),a=document.createElement('a');a.href=url;a.download=`Ma-QR-san-pham-${new Date().toISOString().slice(0,10)}.zip`;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1500);notify(`Đã xuất ${products.length} mã QR vào file ZIP`)}catch(e){notify('Xuất QR thất bại: '+(e?.message||String(e)))}finally{setBusy(false)}}
+ async function saveProductQr(product){try{const blob=await qrPngBlob(product.sku,800);const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=`${safeFileName(product.name)}_${safeFileName(product.variant||'')}_${safeFileName(product.sku)}.png`;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);notify('Đã tải mã QR sản phẩm')}catch(e){notify('Không thể tạo ảnh QR: '+(e instanceof Error ? e.message : 'Không thể tạo ảnh QR. Hãy thử lại hoặc tải từng mã QR.'))}}
+ async function exportAllProductQrs(){if(!products.length){notify('Chưa có sản phẩm để xuất QR');return}setBusy(true);try{const files=[];for(let i=0;i<products.length;i++){const p=products[i],blob=await qrPngBlob(p.sku,640);const filename=`Ma-QR-san-pham/${String(i+1).padStart(3,'0')}_${safeFileName(p.name)}_${safeFileName(p.variant||'')}_${safeFileName(p.sku)}.png`;files.push({name:filename,blob})}const content=await makeZip(files);const url=URL.createObjectURL(content),a=document.createElement('a');a.href=url;a.download=`Ma-QR-san-pham-${new Date().toISOString().slice(0,10)}.zip`;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1500);notify(`Đã xuất ${products.length} mã QR vào file ZIP`)}catch(e){notify('Xuất QR thất bại: '+(e instanceof Error ? e.message : 'Không thể tạo ảnh QR. Hãy thử lại hoặc tải từng mã QR.'))}finally{setBusy(false)}}
  async function saveSettings(e){e.preventDefault();const{error}=await supabase.from('app_settings').update({low_stock_threshold:Number(settings.low_stock_threshold),momo_qr_url:settings.momo_qr_url||null,updated_at:new Date().toISOString()}).eq('id',1);if(error)notify(error.message);else notify('Đã lưu cài đặt')}
  async function createStaff(e){e.preventDefault();notify('Tạo tài khoản nhân viên qua Supabase Auth → Users → Add user; hồ sơ sẽ tự tạo. Sau đó đặt role trong mục quản lý tài khoản.');}
  async function startScan(){setScan(true);setTimeout(async()=>{try{const scanner=new Html5Qrcode('reader');await scanner.start({facingMode:'environment'},{fps:10,qrbox:220},decoded=>{setQuery(decoded);scanner.stop().then(()=>setScan(false))})}catch(e){notify('Không mở được camera. Kiểm tra quyền camera và HTTPS.');setScan(false)}},100)}
