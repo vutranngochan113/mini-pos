@@ -182,3 +182,98 @@ grant update on public.profiles,public.app_settings to authenticated;
 
 -- Cần tạo admin đầu tiên sau khi đăng ký tài khoản:
 -- update public.profiles set role='admin', full_name='Tên quản trị' where id=(select id from auth.users where email='EMAIL_ADMIN');
+
+
+-- Ghi chú, trạng thái và đặt hàng trước.
+alter table public.orders add column if not exists note text not null default '';
+alter table public.orders add column if not exists status text not null default 'Hoàn thành';
+alter table public.orders drop constraint if exists orders_payment_method_check;
+alter table public.orders add constraint orders_payment_method_check
+  check (payment_method in ('Tiền mặt','Chuyển khoản MoMo','Chưa thanh toán','Thanh toán khi nhận hàng'));
+
+create or replace function public.create_pos_order_v2(
+ p_order_code text, p_seller_name text, p_payment_method text,
+ p_items jsonb, p_note text default '', p_preorder boolean default false
+) returns uuid
+language plpgsql security definer set search_path=public
+as $$
+declare v_order_id uuid; v_total numeric(14,2):=0; v_item jsonb; v_product public.products%rowtype;
+begin
+ if auth.uid() is not null and not public.is_active_user() then raise exception 'Tài khoản không hoạt động'; end if;
+ if length(trim(p_seller_name))=0 then raise exception 'Thiếu tên nhân viên bán hàng'; end if;
+ if p_preorder then
+   if p_payment_method not in ('Thanh toán khi nhận hàng','Tiền mặt','Chuyển khoản MoMo') then
+     raise exception 'Phương thức thanh toán đơn đặt trước không hợp lệ';
+   end if;
+ elsif p_payment_method not in ('Tiền mặt','Chuyển khoản MoMo') then
+   raise exception 'Phương thức thanh toán không hợp lệ';
+ end if;
+ if jsonb_typeof(p_items)<>'array' or jsonb_array_length(p_items)=0 then raise exception 'Đơn hàng chưa có sản phẩm'; end if;
+ for v_item in select * from jsonb_array_elements(p_items) loop
+   select * into v_product from public.products where sku=(v_item->>'sku') for update;
+   if not found then raise exception 'Không tìm thấy SKU %',v_item->>'sku'; end if;
+   if (v_item->>'quantity')::integer < 1 then raise exception 'Số lượng không hợp lệ'; end if;
+   if not p_preorder and v_product.stock < (v_item->>'quantity')::integer then raise exception 'Không đủ tồn kho cho SKU %',v_product.sku; end if;
+   v_total:=v_total + v_product.price * (v_item->>'quantity')::integer;
+ end loop;
+ insert into public.orders(order_code,seller_id,seller_name,total,payment_method,note,status)
+ values(p_order_code,auth.uid(),trim(p_seller_name),v_total,p_payment_method,coalesce(trim(p_note),''),case when p_preorder then 'Chờ xử lý' else 'Hoàn thành' end)
+ returning id into v_order_id;
+ for v_item in select * from jsonb_array_elements(p_items) loop
+   select * into v_product from public.products where sku=(v_item->>'sku') for update;
+   if not p_preorder then
+     update public.products set stock=stock-(v_item->>'quantity')::integer,
+       sold=sold+(v_item->>'quantity')::integer, updated_at=now() where id=v_product.id;
+   end if;
+   insert into public.order_items(order_id,product_id,sku,product_name,variant,unit_price,quantity,line_total)
+   values(v_order_id,v_product.id,v_product.sku,v_product.name,v_product.variant,v_product.price,
+     (v_item->>'quantity')::integer,v_product.price*(v_item->>'quantity')::integer);
+ end loop;
+ return v_order_id;
+end; $$;
+revoke all on function public.create_pos_order_v2(text,text,text,jsonb,text,boolean) from public;
+grant execute on function public.create_pos_order_v2(text,text,text,jsonb,text,boolean) to authenticated, anon;
+
+create or replace function public.complete_preorder_order(p_order_id uuid)
+returns void language plpgsql security definer set search_path=public
+as $$
+declare v_order public.orders%rowtype; v_item record; v_product public.products%rowtype;
+begin
+ if auth.uid() is not null and not public.is_active_user() then raise exception 'Tài khoản không hoạt động'; end if;
+ select * into v_order from public.orders where id=p_order_id for update;
+ if not found then raise exception 'Không tìm thấy đơn hàng'; end if;
+ if v_order.status<>'Chờ xử lý' then raise exception 'Đơn hàng không ở trạng thái Chờ xử lý'; end if;
+ for v_item in select product_id,sku,sum(quantity)::integer quantity from public.order_items
+   where order_id=p_order_id group by product_id,sku loop
+   if v_item.product_id is null then raise exception 'Sản phẩm % không còn liên kết tồn kho',v_item.sku; end if;
+   select * into v_product from public.products where id=v_item.product_id for update;
+   if not found then raise exception 'Không tìm thấy sản phẩm %',v_item.sku; end if;
+   if v_product.stock<v_item.quantity then raise exception 'Chưa đủ tồn kho cho % (cần %, hiện có %)',v_item.sku,v_item.quantity,v_product.stock; end if;
+ end loop;
+ for v_item in select product_id,sum(quantity)::integer quantity from public.order_items
+   where order_id=p_order_id and product_id is not null group by product_id loop
+   update public.products set stock=stock-v_item.quantity,sold=sold+v_item.quantity,updated_at=now()
+   where id=v_item.product_id;
+ end loop;
+ update public.orders set status='Hoàn thành' where id=p_order_id;
+end; $$;
+revoke all on function public.complete_preorder_order(uuid) from public;
+grant execute on function public.complete_preorder_order(uuid) to authenticated, anon;
+
+-- Chỉ hoàn tồn khi xóa đơn đã hoàn thành; đơn chờ xử lý chưa từng trừ tồn.
+create or replace function public.admin_delete_pos_order(p_order_id uuid)
+returns void language plpgsql security definer set search_path=public
+as $$
+declare v_status text;
+begin
+ if not public.is_admin() then raise exception 'Bạn không có quyền xóa đơn hàng'; end if;
+ select status into v_status from public.orders where id=p_order_id for update;
+ if not found then raise exception 'Không tìm thấy đơn hàng'; end if;
+ if v_status='Hoàn thành' then
+   update public.products p set stock=p.stock+x.quantity
+   from (select product_id,sum(quantity)::integer quantity from public.order_items
+     where order_id=p_order_id and product_id is not null group by product_id) x
+   where p.id=x.product_id;
+ end if;
+ delete from public.orders where id=p_order_id;
+end; $$;
