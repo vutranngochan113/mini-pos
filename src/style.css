@@ -36,3 +36,8 @@
 .order-actions-cell{display:flex;flex-direction:column;align-items:flex-start;gap:9px;min-width:132px}
 .order-actions-cell button{margin:0;white-space:nowrap}
 @media(max-width:700px){.order-actions-cell{gap:10px;min-width:120px}}
+
+/* Add breathing room between the product category label and its dropdown. */
+.product-form label select,
+.product-form label .category-select,
+label:has(> select) select{margin-left:8px}
