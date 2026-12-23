@@ -277,3 +277,8 @@ begin
  end if;
  delete from public.orders where id=p_order_id;
 end; $$;
+
+
+-- Nhân viên POS (không đăng nhập) và tài khoản nhân viên được phép hoàn thành đơn đặt trước.
+-- Hàm tự kiểm tra trạng thái đơn và tồn kho; không yêu cầu quyền admin.
+grant execute on function public.complete_preorder_order(uuid) to anon, authenticated;
