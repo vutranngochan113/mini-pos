@@ -52,3 +52,13 @@ label:has(> select) select{margin-left:8px}
 .warehouse-image-upload{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px;border:1px dashed #cbd5e1;border-radius:10px;margin:4px 0 12px}.warehouse-image-upload img{width:84px;height:84px;object-fit:contain;background:#f8fafc;border-radius:9px;border:1px solid #e4e7ec}.warehouse-image-upload small{width:100%;font-size:12px}
 .warehouse-import-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 @media(max-width:600px){.warehouse-import-actions{width:100%}.warehouse-import-actions>*{flex:1 1 auto}.warehouse-import-actions .upload{justify-content:center}}
+
+/* V12: keep warehouse header actions on one line on desktop */
+.warehouse-import-actions{display:flex;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:nowrap;white-space:nowrap;flex:0 0 auto}
+.warehouse-import-actions>button,.warehouse-import-actions>.upload{font-size:13px;padding:8px 10px;gap:6px;white-space:nowrap}
+.heading:has(.warehouse-import-actions)>div:first-child{min-width:0;flex:1}
+@media(max-width:1050px){.warehouse-import-actions{gap:5px}.warehouse-import-actions>button,.warehouse-import-actions>.upload{font-size:12px;padding:7px 8px}}
+@media(max-width:760px){.heading:has(.warehouse-import-actions){flex-wrap:wrap}.warehouse-import-actions{width:100%;justify-content:flex-start;flex-wrap:wrap}.warehouse-import-actions>button,.warehouse-import-actions>.upload{flex:0 1 auto}}
+
+.warehouse-selection-toolbar{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:10px 0 14px;padding:10px 12px;border:1px solid var(--border,#d8dee8);border-radius:12px;background:var(--surface,#fff);font-size:13px}.warehouse-selection-toolbar label,.warehouse-select-item{display:flex;align-items:center;gap:7px;font-size:13px;color:var(--text,#344054);cursor:pointer}.warehouse-selection-toolbar input,.warehouse-select-item input{width:16px;height:16px;accent-color:#2563eb}.warehouse-selection-toolbar span{color:#667085}.warehouse-selection-toolbar button{margin-left:auto}.warehouse-select-item{margin-bottom:9px}
+@media(max-width:600px){.warehouse-selection-toolbar{gap:9px}.warehouse-selection-toolbar button{margin-left:0;width:100%;justify-content:center}}
