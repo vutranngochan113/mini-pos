@@ -306,3 +306,183 @@ begin
 end; $$;
 revoke all on function public.complete_preorder_order_with_payment(uuid,text) from public;
 grant execute on function public.complete_preorder_order_with_payment(uuid,text) to anon, authenticated;
+
+-- =============================================================
+-- Mua hàng công khai + nhật ký hoàn thành đơn (migration 2026-12)
+-- =============================================================
+alter table public.orders add column if not exists glv_name text not null default '';
+alter table public.orders add column if not exists class_name text not null default '';
+alter table public.orders add column if not exists completed_by_name text;
+alter table public.orders add column if not exists completed_at timestamptz;
+
+create or replace function public.create_purchase_order(
+ p_order_code text, p_glv_name text, p_class_name text,
+ p_payment_method text, p_items jsonb, p_note text default '', p_preorder boolean default false
+) returns uuid
+language plpgsql security definer set search_path=public
+as $$
+declare v_order_id uuid; v_total numeric(14,2):=0; v_item jsonb; v_product public.products%rowtype;
+begin
+ if length(trim(coalesce(p_glv_name,'')))=0 then raise exception 'Vui lòng nhập Tên GLV'; end if;
+ if length(trim(coalesce(p_class_name,'')))=0 then raise exception 'Vui lòng nhập Lớp'; end if;
+ if p_payment_method not in ('Tiền mặt','Chuyển khoản MoMo','Thanh toán khi nhận hàng') then raise exception 'Phương thức thanh toán không hợp lệ'; end if;
+ if jsonb_typeof(p_items)<>'array' or jsonb_array_length(p_items)=0 then raise exception 'Đơn hàng chưa có sản phẩm'; end if;
+ for v_item in select * from jsonb_array_elements(p_items) loop
+   select * into v_product from public.products where sku=(v_item->>'sku') for update;
+   if not found then raise exception 'Không tìm thấy SKU %',v_item->>'sku'; end if;
+   if (v_item->>'quantity')::integer < 1 then raise exception 'Số lượng không hợp lệ'; end if;
+   if not p_preorder and v_product.stock < (v_item->>'quantity')::integer then raise exception 'Không đủ tồn kho cho SKU %',v_product.sku; end if;
+   if p_preorder and v_product.stock > 0 then raise exception 'Đặt hàng trước chỉ áp dụng cho sản phẩm hết hàng: %',v_product.sku; end if;
+   v_total:=v_total+v_product.price*(v_item->>'quantity')::integer;
+ end loop;
+ insert into public.orders(order_code,seller_id,seller_name,total,payment_method,note,status,glv_name,class_name)
+ values(p_order_code,null,trim(p_glv_name),v_total,p_payment_method,coalesce(trim(p_note),''),'Chờ xử lý',trim(p_glv_name),trim(p_class_name))
+ returning id into v_order_id;
+ for v_item in select * from jsonb_array_elements(p_items) loop
+   select * into v_product from public.products where sku=(v_item->>'sku') for update;
+   if not p_preorder then
+     update public.products set stock=stock-(v_item->>'quantity')::integer,sold=sold+(v_item->>'quantity')::integer,updated_at=now() where id=v_product.id;
+   end if;
+   insert into public.order_items(order_id,product_id,sku,product_name,variant,unit_price,quantity,line_total)
+   values(v_order_id,v_product.id,v_product.sku,v_product.name,v_product.variant,v_product.price,(v_item->>'quantity')::integer,v_product.price*(v_item->>'quantity')::integer);
+ end loop;
+ return v_order_id;
+end; $$;
+revoke all on function public.create_purchase_order(text,text,text,text,jsonb,text,boolean) from public;
+grant execute on function public.create_purchase_order(text,text,text,text,jsonb,text,boolean) to anon,authenticated;
+
+create or replace function public.complete_preorder_order(p_order_id uuid, p_completed_by text default null)
+returns void language plpgsql security definer set search_path=public
+as $$
+declare v_order public.orders%rowtype; v_item record; v_product public.products%rowtype;
+begin
+ if auth.uid() is not null and not public.is_active_user() then raise exception 'Tài khoản không hoạt động'; end if;
+ select * into v_order from public.orders where id=p_order_id for update;
+ if not found then raise exception 'Không tìm thấy đơn hàng'; end if;
+ if v_order.status<>'Chờ xử lý' then raise exception 'Đơn hàng không ở trạng thái Chờ xử lý'; end if;
+ for v_item in select product_id,sku,sum(quantity)::integer quantity from public.order_items where order_id=p_order_id group by product_id,sku loop
+   if v_item.product_id is null then raise exception 'Sản phẩm % không còn liên kết tồn kho',v_item.sku; end if;
+   select * into v_product from public.products where id=v_item.product_id for update;
+   if not found or v_product.stock<v_item.quantity then raise exception 'Chưa đủ tồn kho cho %',v_item.sku; end if;
+ end loop;
+ for v_item in select product_id,sum(quantity)::integer quantity from public.order_items where order_id=p_order_id and product_id is not null group by product_id loop
+   update public.products set stock=stock-v_item.quantity,sold=sold+v_item.quantity,updated_at=now() where id=v_item.product_id;
+ end loop;
+ update public.orders set status='Hoàn thành',completed_by_name=coalesce(nullif(trim(p_completed_by),''),'BHC'),completed_at=now() where id=p_order_id;
+end; $$;
+revoke all on function public.complete_preorder_order(uuid,text) from public;
+grant execute on function public.complete_preorder_order(uuid,text) to anon,authenticated;
+
+create or replace function public.complete_preorder_order_with_payment(p_order_id uuid,p_payment_method text,p_completed_by text default null)
+returns void language plpgsql security definer set search_path=public
+as $$
+declare v_order public.orders%rowtype;
+begin
+ if p_payment_method not in ('Tiền mặt','Chuyển khoản MoMo') then raise exception 'Hình thức thanh toán không hợp lệ'; end if;
+ select * into v_order from public.orders where id=p_order_id for update;
+ if not found then raise exception 'Không tìm thấy đơn hàng'; end if;
+ if v_order.status<>'Chờ xử lý' then raise exception 'Đơn hàng không ở trạng thái Chờ xử lý'; end if;
+ if v_order.payment_method<>'Thanh toán khi nhận hàng' then raise exception 'Đơn hàng không sử dụng hình thức thanh toán khi nhận hàng'; end if;
+ perform public.complete_preorder_order(p_order_id,p_completed_by);
+ update public.orders set payment_method=p_payment_method where id=p_order_id;
+end; $$;
+revoke all on function public.complete_preorder_order_with_payment(uuid,text,text) from public;
+grant execute on function public.complete_preorder_order_with_payment(uuid,text,text) to anon,authenticated;
+
+alter table public.orders add column if not exists stock_deducted boolean not null default false;
+-- Existing completed sales already deducted stock at checkout.
+update public.orders set stock_deducted=true where status<>'Chờ xử lý' and stock_deducted=false;
+
+create or replace function public.create_purchase_order(
+ p_order_code text, p_glv_name text, p_class_name text,
+ p_payment_method text, p_items jsonb, p_note text default '', p_preorder boolean default false
+) returns uuid
+language plpgsql security definer set search_path=public
+as $$
+declare v_order_id uuid; v_total numeric(14,2):=0; v_item jsonb; v_product public.products%rowtype;
+begin
+ if length(trim(coalesce(p_glv_name,'')))=0 or length(trim(coalesce(p_class_name,'')))=0 then raise exception 'Vui lòng nhập Tên GLV và Lớp'; end if;
+ if p_payment_method not in ('Tiền mặt','Chuyển khoản MoMo','Thanh toán khi nhận hàng') then raise exception 'Phương thức thanh toán không hợp lệ'; end if;
+ if jsonb_typeof(p_items)<>'array' or jsonb_array_length(p_items)=0 then raise exception 'Đơn hàng chưa có sản phẩm'; end if;
+ for v_item in select * from jsonb_array_elements(p_items) loop
+   select * into v_product from public.products where sku=(v_item->>'sku') for update;
+   if not found then raise exception 'Không tìm thấy SKU %',v_item->>'sku'; end if;
+   if (v_item->>'quantity')::integer<1 then raise exception 'Số lượng không hợp lệ'; end if;
+   if not p_preorder and v_product.stock<(v_item->>'quantity')::integer then raise exception 'Không đủ tồn kho cho SKU %',v_product.sku; end if;
+   if p_preorder and v_product.stock>0 then raise exception 'Đặt hàng trước chỉ áp dụng cho sản phẩm hết hàng: %',v_product.sku; end if;
+   v_total:=v_total+v_product.price*(v_item->>'quantity')::integer;
+ end loop;
+ insert into public.orders(order_code,seller_id,seller_name,total,payment_method,note,status,glv_name,class_name,stock_deducted)
+ values(p_order_code,null,trim(p_glv_name),v_total,p_payment_method,coalesce(trim(p_note),''),'Chờ xử lý',trim(p_glv_name),trim(p_class_name),not p_preorder)
+ returning id into v_order_id;
+ for v_item in select * from jsonb_array_elements(p_items) loop
+   select * into v_product from public.products where sku=(v_item->>'sku') for update;
+   if not p_preorder then update public.products set stock=stock-(v_item->>'quantity')::integer,sold=sold+(v_item->>'quantity')::integer,updated_at=now() where id=v_product.id; end if;
+   insert into public.order_items(order_id,product_id,sku,product_name,variant,unit_price,quantity,line_total)
+   values(v_order_id,v_product.id,v_product.sku,v_product.name,v_product.variant,v_product.price,(v_item->>'quantity')::integer,v_product.price*(v_item->>'quantity')::integer);
+ end loop;
+ return v_order_id;
+end; $$;
+revoke all on function public.create_purchase_order(text,text,text,text,jsonb,text,boolean) from public;
+grant execute on function public.create_purchase_order(text,text,text,text,jsonb,text,boolean) to anon,authenticated;
+
+create or replace function public.complete_preorder_order(p_order_id uuid, p_completed_by text default null)
+returns void language plpgsql security definer set search_path=public
+as $$
+declare v_order public.orders%rowtype; v_item record; v_product public.products%rowtype;
+begin
+ if auth.uid() is not null and not public.is_active_user() then raise exception 'Tài khoản không hoạt động'; end if;
+ if not coalesce(public.is_admin(),false) and coalesce(trim(p_completed_by),'') not in ('Maria Nguyễn Thái Thảo Vy','Teresa Lê Nguyễn Ngọc Anh','Maria Lý Hoài Hồng Ngọc') then raise exception 'Chỉ BHC hoặc Admin được hoàn thành đơn'; end if;
+ select * into v_order from public.orders where id=p_order_id for update;
+ if not found then raise exception 'Không tìm thấy đơn hàng'; end if;
+ if v_order.status<>'Chờ xử lý' then raise exception 'Đơn hàng không ở trạng thái Chờ xử lý'; end if;
+ if not coalesce(v_order.stock_deducted,false) then
+  for v_item in select product_id,sku,sum(quantity)::integer quantity from public.order_items where order_id=p_order_id group by product_id,sku loop
+   if v_item.product_id is null then raise exception 'Sản phẩm % không còn liên kết tồn kho',v_item.sku; end if;
+   select * into v_product from public.products where id=v_item.product_id for update;
+   if not found or v_product.stock<v_item.quantity then raise exception 'Chưa đủ tồn kho cho %',v_item.sku; end if;
+  end loop;
+  for v_item in select product_id,sum(quantity)::integer quantity from public.order_items where order_id=p_order_id and product_id is not null group by product_id loop
+   update public.products set stock=stock-v_item.quantity,sold=sold+v_item.quantity,updated_at=now() where id=v_item.product_id;
+  end loop;
+ end if;
+ update public.orders set status='Hoàn thành',stock_deducted=true,completed_by_name=coalesce(nullif(trim(p_completed_by),''),'Admin'),completed_at=now() where id=p_order_id;
+end; $$;
+revoke all on function public.complete_preorder_order(uuid,text) from public;
+grant execute on function public.complete_preorder_order(uuid,text) to anon,authenticated;
+
+-- Retire the legacy one-argument completion RPC so every completion is audited.
+drop function if exists public.complete_preorder_order(uuid);
+create or replace function public.complete_preorder_order_with_payment(p_order_id uuid,p_payment_method text,p_completed_by text default null)
+returns void language plpgsql security definer set search_path=public
+as $$
+declare v_order public.orders%rowtype;
+begin
+ if p_payment_method not in ('Tiền mặt','Chuyển khoản MoMo') then raise exception 'Hình thức thanh toán không hợp lệ'; end if;
+ select * into v_order from public.orders where id=p_order_id for update;
+ if not found then raise exception 'Không tìm thấy đơn hàng'; end if;
+ if v_order.status<>'Chờ xử lý' then raise exception 'Đơn hàng không ở trạng thái Chờ xử lý'; end if;
+ if v_order.payment_method<>'Thanh toán khi nhận hàng' then raise exception 'Đơn hàng không sử dụng hình thức thanh toán khi nhận hàng'; end if;
+ perform public.complete_preorder_order(p_order_id,p_completed_by);
+ update public.orders set payment_method=p_payment_method where id=p_order_id;
+end; $$;
+revoke all on function public.complete_preorder_order_with_payment(uuid,text,text) from public;
+grant execute on function public.complete_preorder_order_with_payment(uuid,text,text) to anon,authenticated;
+
+create or replace function public.admin_delete_pos_order(p_order_id uuid)
+returns void language plpgsql security definer set search_path=public
+as $$
+declare v_order public.orders%rowtype;
+begin
+ if not public.is_admin() then raise exception 'Bạn không có quyền xóa đơn hàng'; end if;
+ select * into v_order from public.orders where id=p_order_id for update;
+ if not found then raise exception 'Không tìm thấy đơn hàng'; end if;
+ if coalesce(v_order.stock_deducted,false) then
+  update public.products p set stock=p.stock+x.quantity
+  from (select product_id,sum(quantity)::integer quantity from public.order_items where order_id=p_order_id and product_id is not null group by product_id) x
+  where p.id=x.product_id;
+ end if;
+ delete from public.orders where id=p_order_id;
+end; $$;
+revoke all on function public.admin_delete_pos_order(uuid) from public,anon;
+grant execute on function public.admin_delete_pos_order(uuid) to authenticated;
