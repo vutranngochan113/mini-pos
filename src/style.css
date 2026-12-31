@@ -71,3 +71,23 @@ label:has(> select) select{margin-left:8px}
 @media(max-width:600px){.warehouse-category-tabs{grid-column:1/-1;width:100%;padding-bottom:5px}.warehouse-category-tabs button{font-size:12px;padding:8px 12px}}
 
 .warehouse-category-count{display:inline-flex;align-items:center;justify-content:center;min-width:22px;height:22px;margin-left:5px;padding:0 6px;border-radius:999px;background:#eef2f7;color:#64748b;font-size:11px;font-weight:700}.warehouse-category-tabs button.active .warehouse-category-count{background:#dceaff;color:#2459a6}
+
+/* Warehouse image preview and item detail */
+.warehouse-image-open{display:flex;width:100%;height:100%;padding:0;border:0;background:transparent;cursor:zoom-in;align-items:center;justify-content:center}
+.warehouse-image-open img{width:100%;height:100%;object-fit:contain}
+.warehouse-name-open{padding:0;border:0;background:transparent;color:inherit;font:inherit;font-weight:inherit;text-align:left;cursor:pointer}
+.warehouse-name-open:hover{text-decoration:underline;text-underline-offset:3px}
+.warehouse-detail-dialog{max-width:620px;width:min(620px,calc(100vw - 28px));max-height:90vh;overflow:auto}
+.warehouse-detail-image{width:100%;height:260px;border:1px solid #e2e5e9;border-radius:14px;background:#f7f8fa;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;overflow:hidden;cursor:zoom-in;margin:12px 0}
+.warehouse-detail-image img{width:100%;height:220px;object-fit:contain}
+.warehouse-detail-image span{font-size:12px;color:#687386}
+.warehouse-detail-tags{display:flex;gap:8px;margin:10px 0}
+.warehouse-detail-tags span{border-radius:18px;background:#eef2f6;padding:5px 10px;font-size:13px}
+.warehouse-detail-grid{display:grid;grid-template-columns:1fr 1fr;gap:4px 18px;margin:12px 0}
+.warehouse-detail-grid p{margin:7px 0}
+.warehouse-detail-notes{grid-column:1/-1;white-space:pre-wrap}
+.warehouse-image-overlay{z-index:1000}
+.warehouse-image-dialog{position:relative;width:min(94vw,1000px);height:min(90vh,900px);background:#fff;border-radius:16px;padding:18px;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.warehouse-image-dialog img{max-width:100%;max-height:calc(100% - 42px);object-fit:contain}
+.warehouse-image-caption{padding-top:10px;font-weight:600;text-align:center}
+@media(max-width:600px){.warehouse-detail-grid{grid-template-columns:1fr}.warehouse-detail-dialog{padding:18px}.warehouse-detail-image{height:220px}.warehouse-detail-image img{height:180px}}
